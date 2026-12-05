@@ -32,9 +32,29 @@
   // state once WebKit has settled.
   var pipVideo = null;
 
+  // Since 3.20 Pake no longer exposes Tauri's global API. An inject that names
+  // `window.__TAURI__` gets Pake's bridge instead, which has `core.invoke` but
+  // only a handful of window commands, so the rest go through invoke directly,
+  // with the command names and arguments Tauri's own window API sends. Each
+  // command still needs its permission (patches/01-capabilities-...).
   function tauriWindow() {
     var api = window.__TAURI__;
-    return (api && api.window && api.window.getCurrentWindow && api.window.getCurrentWindow()) || null;
+    var internals = window.__TAURI_INTERNALS__;
+    var invoke = api && api.core && api.core.invoke;
+    var current = internals && internals.metadata && internals.metadata.currentWindow;
+    if (!invoke || !current) return null;
+    function command(name, value) {
+      var args = { label: current.label };
+      if (value !== undefined) args.value = value;
+      return invoke('plugin:window|' + name, args);
+    }
+    return {
+      setAlwaysOnBottom: function (value) { return command('set_always_on_bottom', value); },
+      unminimize: function () { return command('unminimize'); },
+      show: function () { return command('show'); },
+      setFocus: function () { return command('set_focus'); },
+      appShow: function () { return invoke('plugin:app|app_show'); },
+    };
   }
 
   function delay(ms) {
@@ -136,8 +156,7 @@
       await win.unminimize().catch(function () {});
       await win.show();
       await win.setFocus();
-      var app = window.__TAURI__ && window.__TAURI__.app;
-      if (app && app.show) await app.show();
+      await win.appShow();
     } catch (error) {
       console.error('Pake PiP: failed to restore window:', error);
     }

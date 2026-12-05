@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       # postinstall runs scripts/patch-pake.mjs, so this also proves every
       # patch in patches/ still applies to the pinned pake-cli.

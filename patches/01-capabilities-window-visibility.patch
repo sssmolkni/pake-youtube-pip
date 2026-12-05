@@ -1,8 +1,8 @@
 diff --git a/src-tauri/capabilities/default.json b/src-tauri/capabilities/default.json
-index 685fcda..ce972a6 100644
+index 7c8088f..d8f09f5 100644
 --- a/src-tauri/capabilities/default.json
 +++ b/src-tauri/capabilities/default.json
-@@ -24,6 +24,13 @@
+@@ -27,6 +27,13 @@
      "core:window:allow-maximize",
      "core:window:allow-minimize",
      "core:window:allow-close",

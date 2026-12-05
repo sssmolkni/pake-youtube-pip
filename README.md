@@ -49,7 +49,7 @@ calls the WebKit/standard PiP APIs directly, restoring that capability.
   A page also counts as hidden when its window is entirely covered by another
   opaque window — which is the *normal* PiP case, since the point is to use
   another app. That would have made the button dead most of the time, so the
-  build turns WebKit's window-occlusion detection off (see patch 6). Both
+  build turns WebKit's window-occlusion detection off (see patch 3). Both
   behaviours were measured against this app rather than assumed.
 
 ### Link handling ([`links-inject.js`](links-inject.js))
@@ -88,39 +88,22 @@ no obvious way back. This adds:
   (Pake itself also binds **`Cmd+[` / `Cmd+]`** out of the box.)
 - **Mouse back/forward buttons** (buttons 4/5 on multi-button mice).
 
-### Real fullscreen (a patch to Pake, not an injection)
+### Real fullscreen (native WebKit)
 
-Fullscreen in a Pake-built YouTube app has never actually worked: you either
-get the bare `<video>` filling the screen with no control bar, or — with an
-injected shim — a fullscreen *window* wrapped around an unchanged, normal-sized
-player.
+Fullscreen in a Pake-built YouTube app used to be broken: you either got the
+bare `<video>` filling the screen with no control bar, or a fullscreen *window*
+wrapped around an unchanged, normal-sized player. The cause was that wry only
+turned on WebKit's HTML5 Fullscreen API behind a cargo feature Pake didn't
+enable, so Pake shipped a JS polyfill that reparented the raw `<video>`
+([Pake #1113](https://github.com/tw93/Pake/issues/1113)). This repo used to
+patch Pake to turn the real API on.
 
-**The cause is a single missing build flag in Pake, not anything about
-YouTube.** wry only enables WebKit's HTML5 Fullscreen API when it sets the
-WKWebView `fullScreenEnabled` preference, and it only does that under
-`#[cfg(feature = "fullscreen")]`. That wry feature is reachable only through
-`tauri/macos-private-api`, which Pake does not enable — so element fullscreen is
-*compiled out of the webview*, `document.fullscreenEnabled` is false, and
-`requestFullscreen()` doesn't exist. Everything else is downstream of that:
-
-- Pake ≥ 3.14.0 ships a JS polyfill that fakes the API by CSS-pinning and
-  **reparenting the raw `<video>`** to `<body>`. The video fills the screen but
-  YouTube's control bar is buried, and moving the element out of the player
-  breaks YouTube's own event handling — closed upstream as a known limitation
-  ([Pake #1113](https://github.com/tw93/Pake/issues/1113)).
-- An earlier version of this repo went the other way and emulated the API purely
-  in JavaScript, with no DOM changes. That can't work either: a real
-  `requestFullscreen()` also sets the browser's internal fullscreen flag, moves
-  the element into the **top layer**, makes `:fullscreen` match, and applies UA
-  sizing. None of that is reachable by redefining JS getters — so the window went
-  fullscreen and the page didn't.
-
-So this repo doesn't inject a fullscreen script at all any more. It **patches
-Pake to turn the real API on** (see [Patched Pake](#patched-pake) below) and
-makes Pake's polyfill stand down when it detects that the native API is
-available. Fullscreen then behaves exactly as it does in Safari: the video fills
-the display, the control bar fades in on mouse move and auto-hides, `F` toggles,
-`Esc` exits — handled by WebKit, with no JavaScript in the path.
+That is fixed upstream now: wry 0.57 enables element fullscreen on every macOS
+it supports, and Pake ≥ 3.20 keeps its polyfill out of the way when the engine
+has its own. So there is no fullscreen patch or script any more. Fullscreen
+behaves exactly as it does in Safari: the video fills the display, the control
+bar fades in on mouse move and auto-hides, `F` toggles, `Esc` exits — handled by
+WebKit, with no JavaScript in the path.
 
 The only fullscreen-related script left is
 [`titlebar-inject.js`](titlebar-inject.js): with `--hide-title-bar`, Pake pins a
@@ -144,7 +127,7 @@ The same script also repairs a degenerate saved window size. Pake restores the
 saved size with `setContentSize:`, which ignores the minimum size, so a stale
 2×2 entry in `~/Library/Application Support/com.pake.<id>/.window-state.json`
 launches the app with no visible window. Anything under 400×300 is reset to
-1200×780 and centred (patch 4 grants the `set-size` and `center` permissions
+1200×780 and centred (patch 1 grants the `set-size` and `center` permissions
 for it).
 
 ## How it works (self-healing injection)
@@ -180,13 +163,13 @@ drag the app to Applications.
 
 The app is produced with the [Pake](https://github.com/tw93/Pake) CLI. `pake-cli`
 is pinned as a local dev dependency here rather than installed globally, because
-the build applies a small patch to it (see [Patched Pake](#patched-pake)).
+the build applies small patches to it (see [Patched Pake](#patched-pake)).
 
-Prerequisites: Node ≥ 18, Rust, and Xcode Command Line Tools (see
+Prerequisites: Node ≥ 22.12 (required by pake-cli), Rust, and Xcode Command Line Tools (see
 [Pake's prerequisites](https://tauri.app/start/prerequisites/)).
 
 ```sh
-npm ci          # installs pake-cli 3.17.3 and applies patches/ to it
+npm ci          # installs pake-cli 3.21.0 and applies patches/ to it
 npm run build:app
 ```
 
@@ -199,18 +182,12 @@ Tauri/Rust dependency tree and takes roughly 10 minutes; later builds are much
 faster. The Rust build cache lives in `.cargo-target/` (gitignored), so
 reinstalling `node_modules` doesn't throw it away.
 
-Three more commands:
+Two more commands:
 
 ```sh
-npm run verify:features   # proves native fullscreen was compiled in
 npm run build:app:debug   # builds YouTube.app with WebKit devtools enabled
 npm run check             # syntax-checks every script (also run by CI)
 ```
-
-`verify:features` reads cargo's build fingerprints and checks that `wry` was
-compiled with `fullscreen` and `tauri` with `macos-private-api`. If that check
-fails, the app silently falls back to Pake's polyfill and fullscreen will be
-broken again — so it's worth running after any dependency change.
 
 See the [Pake CLI documentation](https://github.com/tw93/Pake/blob/master/docs/cli-usage.md)
 for all available flags (icon, window size, user agent, etc.).
@@ -243,42 +220,28 @@ hdiutil detach /Volumes/dmg.* -force; rm -f .cargo-target/aarch64-apple-darwin/r
 how the app's WebView is configured is to patch the installed package.
 [`scripts/patch-pake.mjs`](scripts/patch-pake.mjs) does that automatically on
 `npm ci` and before every build. It's idempotent, and it hard-fails if `pake-cli`
-is any version other than the pinned `3.17.3`, so a dependency bump can't
+is any version other than the pinned `3.21.0`, so a dependency bump can't
 silently ship an app without the fix.
 
-Six patches, all in [`patches/`](patches):
+Three patches, all in [`patches/`](patches):
 
 | Patch | What it does |
 |---|---|
-| `01-cargo-macos-private-api` | Adds `macos-private-api` to the `tauri` dependency features. This is what makes wry set WKWebView's `fullScreenEnabled` preference. |
-| `02-tauri-conf-macos-private-api` | Sets `app.macOSPrivateApi: true`. Not optional — `tauri-build` hard-errors if the cargo feature and this config key disagree. |
-| `03-fullscreen-native-bailout` | Makes Pake's `src/inject/fullscreen.js` no-op when the native API is present, so it stops overwriting `Element.prototype.requestFullscreen`. Non-Apple platforms are unaffected. |
-| `04-capabilities-window-visibility` | Adds `core:window:allow-set-always-on-bottom` / `-show` / `-set-focus` / `-unminimize` and `core:app:allow-app-show` to `capabilities/default.json`. Pake grants `minimize` and `close` but nothing that can change a window's level or bring it *back*, so without this the PiP script can't move the window at all. |
+| `01-capabilities-window-visibility` | Adds `core:window:allow-set-always-on-bottom` / `-show` / `-set-focus` / `-unminimize` / `-set-size` / `-center` and `core:app:allow-app-show` to `capabilities/default.json`. Pake grants `minimize` and `close` but nothing that can change a window's level or bring it *back*, so without this the PiP script can't move the window at all. |
+| `02-drop-pake-cli-dev-deps` | Removes `devDependencies` from pake-cli's own `package.json`. Pake runs `npm install` inside its package on every build, and npm's resolver has crashed on optional platform bindings some of those dev dependencies declare. `dist/cli.js` ships prebuilt, so none of them are needed. |
+| `03-webview-no-occlusion-detection` | Sets `_setWindowOcclusionDetectionEnabled:NO` on the `WKWebView`, so a window that is merely *covered* by another window doesn't count as a hidden page. Without it the PiP *return to full picture* button is dead whenever another app covers the window. |
 
-| `05-drop-pake-cli-dev-deps` | Removes `devDependencies` from pake-cli's own `package.json`. Pake runs `npm install` inside its package on every build; one of those dev dependencies (`rolldown`) declares optional platform bindings that were never published, and npm 11's resolver crashes on them instead of skipping. `dist/cli.js` ships prebuilt, so none of them are needed. |
-| `06-webview-no-occlusion-detection` | Sets `_setWindowOcclusionDetectionEnabled:NO` on the `WKWebView`, so a window that is merely *covered* by another window doesn't count as a hidden page. Without it the PiP *return to full picture* button is dead whenever another app covers the window. |
+Patch 1 only widens the Tauri permission list. Patch 2 is pure build hygiene.
+Patch 3 is the only one that adds Rust; it uses an undocumented WebKit selector,
+guarded by `respondsToSelector:` so it degrades to a no-op rather than crashing
+if it ever disappears.
 
-Patches 1 and 2 total three added lines. Patch 3 is the one that matters for
-correctness: enabling the API isn't enough on its own, because Pake's polyfill
-would otherwise replace the now-working native implementation with its own.
-Patch 4 is unrelated to fullscreen — it only widens the Tauri permission list.
-Patch 5 is pure build hygiene and can go as soon as the upstream resolution
-issue clears. Patch 6 is the only one that adds Rust; like patch 1 it uses an
-undocumented WebKit selector, guarded by `respondsToSelector:` so it degrades to
-a no-op rather than crashing if it ever disappears.
-
-`macos-private-api` sets a WebKit preference through an undocumented key. That
-rules out Mac App Store distribution, which is irrelevant for an unsigned `.dmg`;
-it needs no entitlement and works fine under the hardened runtime. (WebKit has
-had a public `setElementFullscreenEnabled:` since macOS 12.3, so a
-private-API-free variant is possible if it's ever needed.)
-
-**This is meant to be temporary.** Upstream tracks the symptom as
-[Pake #1113](https://github.com/tw93/Pake/issues/1113), closed as a known
-limitation of the polyfill. If Pake ever enables the feature itself, bump the
-dependency, delete `patches/` and `scripts/patch-pake.mjs`, and drop the
-`postinstall` / `prebuild:app` hooks from `package.json` — nothing else here
-depends on them.
+Since Pake 3.20 the injected scripts don't get Tauri's full global API either:
+a script that names `window.__TAURI__` is handed Pake's bridge, which has
+`core.invoke` and a few window commands. `pip-inject.js` and
+`titlebar-inject.js` therefore send the window commands they need through
+`core.invoke` themselves, with the same command names and arguments Tauri's
+window API uses; patch 1 is what allows them.
 
 ## Credits
 
