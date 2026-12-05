@@ -72,18 +72,37 @@
   setInterval(ensureStyle, 1000);
   ensureStyle();
 
+  // Since 3.20 Pake no longer exposes Tauri's global API. An inject that names
+  // `window.__TAURI__` gets Pake's bridge instead, which has `core.invoke` but
+  // only a handful of window commands, so the rest go through invoke directly,
+  // with the command names and arguments Tauri's own window API sends. Each
+  // command still needs its permission (patches/01-capabilities-...).
   function tauriWindow() {
     var api = window.__TAURI__;
-    return (api && api.window && api.window.getCurrentWindow && api.window.getCurrentWindow()) || null;
+    var internals = window.__TAURI_INTERNALS__;
+    var invoke = api && api.core && api.core.invoke;
+    var current = internals && internals.metadata && internals.metadata.currentWindow;
+    if (!invoke || !current) return null;
+    function command(name, value) {
+      var args = { label: current.label };
+      if (value !== undefined) args.value = value;
+      return invoke('plugin:window|' + name, args);
+    }
+    return {
+      setLogicalSize: function (width, height) {
+        return command('set_size', { Logical: { width: width, height: height } });
+      },
+      center: function () { return command('center'); },
+      toggleMaximize: function () { return command('toggle_maximize'); },
+    };
   }
 
   function fixDegenerateWindowSize() {
     if (window.top !== window) return;
     if (window.innerWidth >= 400 && window.innerHeight >= 300) return;
-    var api = window.__TAURI__;
     var win = tauriWindow();
-    if (!win || !api.dpi || !api.dpi.LogicalSize) return;
-    win.setSize(new api.dpi.LogicalSize(1200, 780)).then(function () {
+    if (!win) return;
+    win.setLogicalSize(1200, 780).then(function () {
       return win.center();
     }).catch(function () {});
   }
@@ -104,7 +123,7 @@
     // Zoom, the macOS default for a title-bar double-click. Drop this call to
     // make the gesture do nothing at all.
     var win = tauriWindow();
-    if (win && win.toggleMaximize) win.toggleMaximize();
+    if (win) win.toggleMaximize().catch(function () {});
   }
 
   document.addEventListener('dblclick', onDoubleClick, true);

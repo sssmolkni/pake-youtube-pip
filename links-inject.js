@@ -132,7 +132,8 @@
     'click',
     function (event) {
       if (event.defaultPrevented || event.button !== 0) return;
-      // Leave modified clicks alone - Cmd/Ctrl+click is Pake's download path.
+      // Leave modified clicks alone: Pake opens a Cmd-clicked link (Ctrl on
+      // Windows/Linux) in the default browser, as a browser opens a new tab.
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
 
       var anchor = findAnchor(event);

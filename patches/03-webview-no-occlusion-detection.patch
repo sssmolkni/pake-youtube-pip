@@ -1,19 +1,19 @@
 diff --git a/src-tauri/src/app/window.rs b/src-tauri/src/app/window.rs
-index 6e206e6..4ff2401 100644
+index 8c6bbd9..e2a7601 100644
 --- a/src-tauri/src/app/window.rs
 +++ b/src-tauri/src/app/window.rs
-@@ -820,6 +820,9 @@ fn build_window(
+@@ -1267,6 +1267,9 @@ fn build_window(
  
      let window = window_builder.build()?;
  
 +    #[cfg(target_os = "macos")]
 +    disable_window_occlusion_detection(&window);
 +
-     #[cfg(target_os = "windows")]
+     #[cfg(target_os = "linux")]
      {
-         let password_autosave = window_config.password_autosave_enabled();
-@@ -902,6 +905,45 @@ fn build_window(
-     Ok(window)
+         if !window_config.hide_window_decorations {
+@@ -1607,6 +1610,46 @@ pub fn page_url(window: &WebviewWindow) -> Option<Url> {
+     window.url().ok()
  }
  
 +/// Stop WebKit from treating a covered window as a hidden page.
@@ -54,6 +54,7 @@ index 6e206e6..4ff2401 100644
 +        }
 +    });
 +}
++
 +
  pub fn save_last_url(app: &AppHandle) {
      let Some(window) = app.get_webview_window("pake") else {
